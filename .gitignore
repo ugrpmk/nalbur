@@ -1,0 +1,19 @@
+# Sunucuya özel ayarlar ve çalışma dosyaları
+private/.env
+private/storage/backups/*
+private/storage/logs/*
+private/storage/cache/*
+private/storage/sessions/*
+!private/storage/**/.gitkeep
+public_html/uploads/*
+!public_html/uploads/.htaccess
+
+# Bağımlılıklar depoya dahildir (paylaşımlı hostingde composer gerekmesin);
+# kullanılmayan büyük dosyalar hariç
+private/vendor/twbs/
+private/vendor/mpdf/mpdf/ttfonts/*
+!private/vendor/mpdf/mpdf/ttfonts/DejaVu*
+
+# Paketler
+deploy/
+*.zip

@@ -1,0 +1,211 @@
+(() => {
+    'use strict';
+    const cfg = window.PRODUCT_FORM || {};
+    const $ = (id) => document.getElementById(id);
+    const form = $('product-form');
+    if (!form) return;
+
+    const num = (v) => {
+        v = String(v || '').trim().replace(/\s/g, '');
+        if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.');
+        else if (/^-?\d{1,3}(\.\d{3})+$/.test(v)) v = v.replace(/\./g, '');
+        const n = parseFloat(v);
+        return Number.isFinite(n) ? n : 0;
+    };
+    const fmt = (n, d = 2) => n.toLocaleString('tr-TR', { minimumFractionDigits: d, maximumFractionDigits: d });
+    const fmtInput = (n, d = 2) => n.toFixed(d).replace('.', ',');
+    const roundStep = (v) => {
+        const s = cfg.rounding || 0;
+        if (s <= 0) return Math.round(v * 100) / 100;
+        return Math.round(Math.ceil(Math.round(v / s * 1e6) / 1e6) * s * 100) / 100;
+    };
+
+    // ---- Fiyat hesabı ----
+    if (cfg.canCost) {
+        const cost = $('cost_price');
+        const currency = $('cost_currency');
+        const inclVat = $('cost_includes_vat');
+        const profit = $('profit_rate');
+        const sale = $('sale_price');
+        const vatSel = $('vat_rate_id');
+        const fxNote = $('fx-note');
+        const isAuto = () => $('mode_auto').checked;
+
+        const vat = () => num(vatSel.selectedOptions[0]?.dataset.rate);
+        const rate = () => (cfg.rates[currency.value] || 0);
+        const netCost = () => {
+            let tl = num(cost.value) * rate();
+            if (inclVat.checked && vat() > 0) tl /= (1 + vat() / 100);
+            return tl;
+        };
+
+        const render = () => {
+            const net = netCost();
+            const v = vat();
+            const s = num(sale.value);
+            const saleNet = s / (1 + v / 100);
+            const set = (k, val) => { form.querySelector(`[data-calc="${k}"]`).textContent = val; };
+            set('net_cost', net ? fmt(net) + ' TL' : '—');
+            set('gross_cost', net ? fmt(net * (1 + v / 100)) + ' TL' : '—');
+            set('sale_net', s ? fmt(saleNet) + ' TL' : '—');
+            const pa = saleNet - net;
+            set('profit_amount', s && net ? fmt(pa) + ' TL' : '—');
+            form.querySelector('[data-calc="profit_amount"]').classList.toggle('text-danger', s > 0 && net > 0 && pa < 0);
+
+            if (currency.value !== 'TRY') {
+                fxNote.hidden = false;
+                fxNote.textContent = rate()
+                    ? `1 ${currency.value} = ${fmt(rate(), 4)} TL (Altınkaynak satış)`
+                    : `${currency.value} kuru henüz alınmadı`;
+            } else {
+                fxNote.hidden = true;
+            }
+        };
+
+        const fromProfit = () => {
+            const net = netCost();
+            if (!net) { render(); return; }
+            sale.value = fmtInput(roundStep(net * (1 + num(profit.value) / 100) * (1 + vat() / 100)));
+            render();
+        };
+        const fromSale = () => {
+            const net = netCost();
+            if (net > 0) {
+                const saleNet = num(sale.value) / (1 + vat() / 100);
+                profit.value = fmtInput((saleNet / net - 1) * 100);
+            }
+            render();
+        };
+        // Her iki alan da yazılabilir; hangisine yazılırsa fiyat ondan belirlenir
+        const setMode = (auto) => {
+            $(auto ? 'mode_auto' : 'mode_manual').checked = true;
+            sale.classList.toggle('bg-light', auto);
+            profit.classList.toggle('bg-light', !auto);
+        };
+        const syncMode = () => {
+            setMode(isAuto());
+            isAuto() ? fromProfit() : fromSale();
+        };
+
+        [cost, currency, inclVat, vatSel].forEach((el) => el.addEventListener('input', () => (isAuto() ? fromProfit() : fromSale())));
+        [cost, currency, inclVat, vatSel].forEach((el) => el.addEventListener('change', () => (isAuto() ? fromProfit() : fromSale())));
+        profit.addEventListener('input', () => { if (!isAuto()) setMode(true); fromProfit(); });
+        sale.addEventListener('input', () => { if (isAuto()) setMode(false); fromSale(); });
+        form.querySelectorAll('input[name=price_mode]').forEach((r) => r.addEventListener('change', syncMode));
+
+        // Kategori seçilince varsayılan kâr oranı (yeni üründe)
+        $('category_id').addEventListener('change', (e) => {
+            const p = e.target.selectedOptions[0]?.dataset.profit;
+            if (p && isAuto() && form.action.endsWith('/urunler')) {
+                profit.value = fmtInput(num(p));
+                fromProfit();
+            }
+        });
+        syncMode();
+    }
+
+    // ---- Barkod ----
+    $('gen-barcode')?.addEventListener('click', async () => {
+        const input = $('barcode');
+        if (input.value && !confirm('Mevcut barkodun yerine yeni barkod oluşturulsun mu?')) return;
+        try {
+            const res = await api('/api/urun/yeni-barkod');
+            input.value = res.barcode;
+        } catch (e) { alert(e.message); }
+    });
+    $('scan-btn')?.addEventListener('click', () => {
+        window.openScanner?.((code) => { $('barcode').value = code; });
+    });
+    // USB okuyucu Enter gönderir; barkod alanında formu göndermesin
+    $('barcode')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); $('name').focus(); }
+    });
+
+    // ---- Kategori ekle ----
+    $('add-category')?.addEventListener('click', async () => {
+        const name = prompt('Yeni kategori adı');
+        if (!name) return;
+        try {
+            const body = new FormData();
+            body.append('name', name);
+            const res = await api('/api/kategori', { method: 'POST', body });
+            const sel = $('category_id');
+            let opt = [...sel.options].find((o) => o.value == res.category.id);
+            if (!opt) {
+                opt = new Option(res.category.name, res.category.id);
+                sel.add(opt);
+            }
+            sel.value = res.category.id;
+        } catch (e) { alert(e.message); }
+    });
+
+    // ---- Fotoğraf: küçültme + yüzdeli yükleme ----
+    // Kayıtlı üründe seçilen fotoğraf hemen yüklenir; yeni üründe "Kaydet" ile birlikte gider.
+    const photo = $('photo');
+    const productId = photo?.dataset.productId || '';
+    let pending = null;
+
+    const showPreview = (src) => {
+        const preview = $('photo-preview');
+        preview.innerHTML = '';
+        const img = new Image();
+        img.alt = '';
+        img.src = src;
+        preview.appendChild(img);
+    };
+
+    photo?.addEventListener('change', async () => {
+        const file = photo.files && photo.files[0];
+        if (!file) return;
+        const ov = PhotoUpload.overlay();
+        ov.step('Fotoğraf hazırlanıyor…', 1);
+        const prepared = await PhotoUpload.prepare(file);
+        photo.value = ''; // asıl dosya formla bir daha gönderilmesin; aynı fotoğraf yeniden seçilebilsin
+        showPreview(URL.createObjectURL(prepared));
+
+        if (!productId) {
+            pending = prepared;
+            ov.done('Fotoğraf hazır. Ürünü kaydettiğinizde yüklenecek.', [{ label: 'Tamam', primary: true }]);
+            return;
+        }
+        const fd = new FormData();
+        fd.append('photo', prepared, 'urun.jpg');
+        ov.step('Fotoğraf yükleniyor…', 1);
+        try {
+            const res = await PhotoUpload.send('/urunler/' + productId + '/foto-yukle', fd, (p) => {
+                ov.pct(p);
+                if (p >= 99) ov.step('Fotoğraf işleniyor…');
+            });
+            showPreview(res.photo);
+            $('remove_photo')?.closest('.form-check')?.remove();
+            ov.done('Fotoğraf kaydedildi.', [
+                { label: 'Ürüne dön', href: '/urunler/' + productId, primary: true },
+                { label: 'Düzenlemeye devam et' },
+            ]);
+        } catch (e) {
+            ov.fail(e.message, [{ label: 'Kapat', primary: true }]);
+        }
+    });
+
+    // Yeni üründe fotoğraf seçildiyse form arka planda, yüzdeli gönderilir
+    form.addEventListener('submit', async (ev) => {
+        if (!pending || ev.defaultPrevented) return;
+        ev.preventDefault();
+        const fd = new FormData(form);
+        fd.delete('photo');
+        fd.append('photo', pending, 'urun.jpg');
+        if (ev.submitter?.name) fd.append(ev.submitter.name, ev.submitter.value);
+        const ov = PhotoUpload.overlay();
+        ov.step('Ürün ve fotoğraf kaydediliyor…', 1);
+        const unlock = () => form.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+        try {
+            const res = await PhotoUpload.send(form.action, fd, (p) => ov.pct(p));
+            ov.done('Ürün kaydedildi.', []);
+            window.location.href = res.redirect || '/urunler';
+        } catch (e) {
+            unlock();
+            form.classList.remove('is-loading');
+            ov.fail(e.message, [{ label: 'Kapat', primary: true }]);
+        }
+    });
+})();

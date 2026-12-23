@@ -1,0 +1,57 @@
+name: nalbur
+
+services:
+  web:
+    build: ./docker/php
+    container_name: nalbur_web
+    ports:
+      - "8090:80"
+    volumes:
+      - ./public_html:/var/www/site/public_html
+      - ./private:/var/www/site/private
+    depends_on:
+      - db
+      - mailpit
+
+  cron:
+    build: ./docker/php
+    container_name: nalbur_cron
+    volumes:
+      - ./public_html:/var/www/site/public_html
+      - ./private:/var/www/site/private
+    command: ["sh", "-c", "while true; do php /var/www/site/private/app/cron.php; sleep 60; done"]
+    depends_on:
+      - db
+
+  db:
+    image: mariadb:10.11
+    container_name: nalbur_db
+    environment:
+      MARIADB_DATABASE: nalbur
+      MARIADB_USER: nalbur
+      MARIADB_PASSWORD: nalbur_local
+      MARIADB_ROOT_PASSWORD: root_local
+      TZ: Europe/Istanbul
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci"]
+    volumes:
+      - dbdata:/var/lib/mysql
+
+  phpmyadmin:
+    image: phpmyadmin:5
+    container_name: nalbur_pma
+    ports:
+      - "8091:80"
+    environment:
+      PMA_HOST: db
+      UPLOAD_LIMIT: 128M
+    depends_on:
+      - db
+
+  mailpit:
+    image: axllent/mailpit
+    container_name: nalbur_mail
+    ports:
+      - "8095:8025"
+
+volumes:
+  dbdata:

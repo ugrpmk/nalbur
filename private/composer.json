@@ -1,0 +1,30 @@
+{
+    "name": "barkod-sistemi/app",
+    "description": "Barkodlu satış, stok, cari, çek/senet, teklif ve fiyat takip sistemi",
+    "type": "project",
+    "license": "GPL-2.0-or-later",
+    "require": {
+        "php": ">=8.2",
+        "ext-mbstring": "*",
+        "ext-pdo": "*",
+        "ext-zip": "*",
+        "chillerlan/php-qrcode": "^6.0",
+        "mpdf/mpdf": "^8.3",
+        "openspout/openspout": "^4.28",
+        "phpmailer/phpmailer": "^7.4",
+        "twbs/bootstrap": "^5.3",
+        "twbs/bootstrap-icons": "^1.11"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "app/"
+        }
+    },
+    "config": {
+        "platform": {
+            "php": "8.2.0"
+        },
+        "optimize-autoloader": true,
+        "sort-packages": true
+    }
+}
