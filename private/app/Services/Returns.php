@@ -76,6 +76,15 @@ final class Returns
             throw new RuntimeException('Bu satışta müşteri yok; iadeyi veresiye hesabına yazmak için müşterili bir satış olmalı.');
         }
 
+        return DB::transaction(fn () => self::insertReturn($sale, $qtys, $method, $reason));
+    }
+
+    /** Kalan miktar kayıtla aynı anda denetlenir; aynı iade iki kez gönderilirse ikincisi reddedilir */
+    private static function insertReturn(array $sale, array $qtys, string $method, string $reason): array
+    {
+        if (DB::value('SELECT status FROM sales WHERE id = ?', [$sale['id']]) !== 'completed') {
+            throw new RuntimeException('İptal edilmiş satıştan iade alınamaz.');
+        }
         $lines = [];
         $total = $vat = $cost = 0.0;
         $hasCost = true;
@@ -114,39 +123,37 @@ final class Returns
         }
         $total = round($total, 2);
 
-        return DB::transaction(function () use ($sale, $lines, $total, $vat, $cost, $hasCost, $method, $reason) {
-            $no = self::nextNo();
-            $id = DB::insert('sale_returns', [
-                'return_no' => $no, 'sale_id' => $sale['id'], 'customer_id' => $sale['customer_id'] ?: null,
-                'refund_method' => $method, 'total' => $total, 'vat_total' => round($vat, 2),
-                'cost_total' => $hasCost ? round($cost, 2) : null, 'reason' => $reason ?: null,
-                'user_id' => Auth::id(), 'returned_at' => date('Y-m-d H:i:s'),
-            ]);
-            foreach ($lines as $l) {
-                DB::insert('sale_return_items', $l + ['return_id' => $id]);
-            }
-            Stock::sync('sale_return', $id, $lines, 1, $no . ' (' . $sale['sale_no'] . ')');
+        $no = self::nextNo();
+        $id = DB::insert('sale_returns', [
+            'return_no' => $no, 'sale_id' => $sale['id'], 'customer_id' => $sale['customer_id'] ?: null,
+            'refund_method' => $method, 'total' => $total, 'vat_total' => round($vat, 2),
+            'cost_total' => $hasCost ? round($cost, 2) : null, 'reason' => $reason ?: null,
+            'user_id' => Auth::id(), 'returned_at' => date('Y-m-d H:i:s'),
+        ]);
+        foreach ($lines as $l) {
+            DB::insert('sale_return_items', $l + ['return_id' => $id]);
+        }
+        Stock::sync('sale_return', $id, $lines, 1, $no . ' (' . $sale['sale_no'] . ')');
 
-            $tid = null;
-            if ($method === 'credit') {
-                $tid = DB::insert('customer_transactions', [
-                    'customer_id' => $sale['customer_id'], 'type' => 'return', 'doc_no' => Ledger::nextDocNo('return'), 'trans_date' => date('Y-m-d'),
-                    'description' => 'İade ' . $no . ' (satış fişi ' . $sale['sale_no'] . ')',
-                    'entry_mode' => 'items', 'prices_include_vat' => 1,
-                    'subtotal' => round($total - $vat, 2), 'discount_total' => 0, 'vat_total' => round($vat, 2),
-                    'debit' => 0, 'credit' => $total, 'reference_type' => 'sale_return', 'reference_id' => $id, 'user_id' => Auth::id(),
+        $tid = null;
+        if ($method === 'credit') {
+            $tid = DB::insert('customer_transactions', [
+                'customer_id' => $sale['customer_id'], 'type' => 'return', 'doc_no' => Ledger::nextDocNo('return'), 'trans_date' => date('Y-m-d'),
+                'description' => 'İade ' . $no . ' (satış fişi ' . $sale['sale_no'] . ')',
+                'entry_mode' => 'items', 'prices_include_vat' => 1,
+                'subtotal' => round($total - $vat, 2), 'discount_total' => 0, 'vat_total' => round($vat, 2),
+                'debit' => 0, 'credit' => $total, 'reference_type' => 'sale_return', 'reference_id' => $id, 'user_id' => Auth::id(),
+            ]);
+            foreach ($lines as $i => $l) {
+                DB::insert('customer_transaction_items', [
+                    'transaction_id' => $tid, 'product_id' => $l['product_id'], 'name' => $l['name'], 'quantity' => $l['quantity'],
+                    'unit' => $l['unit'], 'unit_price' => $l['unit_price'], 'vat_rate' => $l['vat_rate'], 'discount_rate' => 0,
+                    'line_net' => round($l['line_total'] - $l['line_vat'], 2), 'line_vat' => $l['line_vat'], 'line_total' => $l['line_total'], 'sort_order' => $i,
                 ]);
-                foreach ($lines as $i => $l) {
-                    DB::insert('customer_transaction_items', [
-                        'transaction_id' => $tid, 'product_id' => $l['product_id'], 'name' => $l['name'], 'quantity' => $l['quantity'],
-                        'unit' => $l['unit'], 'unit_price' => $l['unit_price'], 'vat_rate' => $l['vat_rate'], 'discount_rate' => 0,
-                        'line_net' => round($l['line_total'] - $l['line_vat'], 2), 'line_vat' => $l['line_vat'], 'line_total' => $l['line_total'], 'sort_order' => $i,
-                    ]);
-                }
-                DB::update('sale_returns', ['transaction_id' => $tid], 'id = :id', ['id' => $id]);
             }
-            return ['id' => $id, 'return_no' => $no, 'total' => $total, 'method' => $method, 'transaction_id' => $tid];
-        });
+            DB::update('sale_returns', ['transaction_id' => $tid], 'id = :id', ['id' => $id]);
+        }
+        return ['id' => $id, 'return_no' => $no, 'total' => $total, 'method' => $method, 'transaction_id' => $tid];
     }
 
     /** Yanlış girilen iadeyi geri alır: stok tekrar düşülür, hesaptaki iade kaydı silinir */

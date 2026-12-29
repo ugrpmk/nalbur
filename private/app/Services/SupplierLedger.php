@@ -157,8 +157,12 @@ final class SupplierLedger
                 $skipped[] = $p['name'] . ' (' . $p['cost_currency'] . ' maliyetli)';
                 continue;
             }
-            // İskonto düşülmüş birim fiyat, KDV hariç
-            $net = (float) $it['line_net'] / (float) $it['quantity'];
+            // İskonto düşülmüş birim fiyat, KDV hariç. Kuruşa yuvarlanan satır tutarından değil birim fiyattan
+            // hesaplanır; yoksa 0,085 TL'lik ürünün maliyeti kayar
+            $net = (float) $it['unit_price'] * (1 - min(100.0, max(0.0, (float) ($it['discount_rate'] ?? 0))) / 100);
+            if ($includesVat) {
+                $net /= 1 + max(0.0, (float) $it['vat_rate']) / 100;
+            }
             if ($net <= 0) {
                 continue;
             }

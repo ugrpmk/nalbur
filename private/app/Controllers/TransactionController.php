@@ -10,6 +10,7 @@ use App\Core\Logger;
 use App\Services\Cheques;
 use App\Services\Ledger;
 use App\Services\ProductRepo;
+use App\Services\Sales;
 use RuntimeException;
 
 final class TransactionController extends Controller
@@ -41,6 +42,13 @@ final class TransactionController extends Controller
     public function editSale(string $id): void
     {
         $t = $this->find((int) $id, ['sale']);
+        if ($sale = Sales::forTransaction($t)) {
+            $this->view('transactions/pos_edit', [
+                'title' => 'Vade ve Açıklama', 't' => $t, 'sale' => $sale,
+                'customer' => DB::one('SELECT id, name FROM customers WHERE id = ?', [$t['customer_id']]),
+            ]);
+            return;
+        }
         $customer = DB::one('SELECT id, name, phone FROM customers WHERE id = ?', [$t['customer_id']]);
         $customer['balance'] = Ledger::balance((int) $customer['id']);
         $this->view('transactions/sale_form', [
@@ -60,7 +68,27 @@ final class TransactionController extends Controller
 
     public function updateSale(string $id): void
     {
-        $this->saveSale($this->find((int) $id, ['sale']));
+        $t = $this->find((int) $id, ['sale']);
+        if (Sales::forTransaction($t)) {
+            // Hızlı satıştan gelen kayıt: ürün ve tutar satış fişine bağlıdır
+            DB::update('customer_transactions', [
+                'due_date' => $this->date('due_date'),
+                'description' => mb_substr(trim((string) input('description', '')), 0, 500) ?: null,
+            ], 'id = :id', ['id' => $t['id']]);
+            Logger::log('credit.update', 'Veresiye vadesi / açıklaması düzeltildi: ' . $t['doc_no'], 'transaction', (int) $t['id']);
+            flash('success', 'Vade ve açıklama kaydedildi.');
+            redirect('/hareket/' . $t['id']);
+        }
+        $this->saveSale($t);
+    }
+
+    /** Hızlı satışa bağlı kayıt müşteri hesabından silinemez / tutarı değiştirilemez */
+    private function guardPos(array $t): void
+    {
+        if ($sale = Sales::forTransaction($t)) {
+            flash('danger', 'Bu kayıt ' . $sale['sale_no'] . ' numaralı satış fişine bağlı. Satışlar sayfasından fişi açıp iptal edin ya da iade alın; müşterinin hesabı kendiliğinden düzelir.');
+            redirect('/hareket/' . $t['id']);
+        }
     }
 
     // ---- Veresiye hesabına iade (müşteri ürün geri getirdi, borcundan düşülür) ----
@@ -246,6 +274,7 @@ final class TransactionController extends Controller
     public function editPayment(string $id): void
     {
         $t = $this->find((int) $id, ['payment']);
+        $this->guardPos($t);
         $c = DB::one('SELECT * FROM customers WHERE id = ?', [$t['customer_id']]);
         $cheque = Cheques::forTransaction('customer', (int) $t['id']);
         $this->view('transactions/payment_form', [
@@ -258,9 +287,10 @@ final class TransactionController extends Controller
     {
         $c = DB::one('SELECT * FROM customers WHERE id = ?', [(int) $id]) ?? abort(404);
         $data = $this->paymentData();
-        $data += ['customer_id' => $c['id'], 'type' => 'payment', 'doc_no' => Ledger::nextDocNo('payment'), 'user_id' => Auth::id()];
+        $data += ['customer_id' => $c['id'], 'type' => 'payment', 'user_id' => Auth::id()];
         try {
             $id = DB::transaction(function () use ($data) {
+                $data['doc_no'] = Ledger::nextDocNo('payment');
                 $id = DB::insert('customer_transactions', $data);
                 if (in_array($data['payment_method'], ['cheque', 'note'], true)) {
                     Cheques::syncCustomerPayment($id, Cheques::docFromInput($data['payment_method']));
@@ -278,6 +308,7 @@ final class TransactionController extends Controller
     public function updatePayment(string $id): void
     {
         $old = $this->find((int) $id, ['payment']);
+        $this->guardPos($old);
         $data = $this->paymentData();
         try {
             DB::transaction(function () use ($data, $old) {
@@ -337,6 +368,7 @@ final class TransactionController extends Controller
             'items' => DB::all('SELECT * FROM customer_transaction_items WHERE transaction_id = ? ORDER BY sort_order, id', [$t['id']]),
             'user' => DB::value('SELECT name FROM users WHERE id = ?', [$t['user_id']]),
             'cheque' => $this->linkedCheque($t),
+            'posSale' => Sales::forTransaction($t),
         ]);
     }
 
@@ -356,6 +388,7 @@ final class TransactionController extends Controller
             flash('danger', 'Bu kayıt çek/senet işleminden oluştu. Çek/senet kartından geri alın.');
             redirect('/cekler/' . (int) $t['reference_id']);
         }
+        $this->guardPos($t);
         if ($t['reference_type'] === 'sale_return') {
             flash('danger', 'Bu iade satış fişinden alındı. Satış sayfasındaki "İadeler" bölümünden silin.');
             redirect('/satislar/' . (int) DB::value('SELECT sale_id FROM sale_returns WHERE id = ?', [$t['reference_id']]));

@@ -97,9 +97,13 @@ final class Sales
      * Satışı kaydeder.
      * @param array $items [product_id, name, quantity, unit, unit_price, vat_rate, discount_rate]
      * @param array $pay ['cash' => alınan nakit, 'card' => , 'transfer' => ] ; kalan tutar veresiyeye yazılır
+     * @param ?string $clientKey sepetin anahtarı; bağlantı kopup aynı sepet yeniden gönderilirse ikinci satış açılmaz
      */
-    public static function create(array $items, array $pay, ?int $customerId, ?float $target = null, ?string $notes = null): array
+    public static function create(array $items, array $pay, ?int $customerId, ?float $target = null, ?string $notes = null, ?string $clientKey = null): array
     {
+        if ($clientKey !== null && !DB::columnExists('sales', 'client_key')) {
+            $clientKey = null; // Güncelleme adımı henüz uygulanmamış
+        }
         if (!$items) {
             throw new RuntimeException('Sepet boş.');
         }
@@ -143,7 +147,15 @@ final class Sales
             $costTotal += (float) $unitCost * (float) $it['quantity'];
         }
 
-        return DB::transaction(function () use ($calc, $total, $cash, $card, $transfer, $credit, $received, $change, $customer, $method, $notes, $costTotal, $products) {
+        return DB::transaction(function () use ($calc, $total, $cash, $card, $transfer, $credit, $received, $change, $customer, $method, $notes, $costTotal, $products, $clientKey) {
+            if ($clientKey !== null && ($prev = DB::one('SELECT * FROM sales WHERE client_key = ?', [$clientKey]))) {
+                $same = $prev['status'] === 'completed' && abs((float) $prev['total'] - $total) < 0.005
+                    && (int) $prev['customer_id'] === (int) ($customer['id'] ?? 0) && $prev['payment_method'] === $method;
+                return [
+                    'id' => (int) $prev['id'], 'sale_no' => $prev['sale_no'], 'total' => (float) $prev['total'], 'change' => (float) $prev['change_given'],
+                    'credit' => (float) $prev['paid_credit'], 'method' => $prev['payment_method'], 'duplicate' => true, 'same' => $same,
+                ];
+            }
             $now = date('Y-m-d H:i:s');
             $saleNo = self::nextNo();
             $id = DB::insert('sales', [
@@ -152,7 +164,7 @@ final class Sales
                 'paid_cash' => $cash, 'paid_card' => $card, 'paid_transfer' => $transfer, 'paid_credit' => max(0, $credit),
                 'cash_received' => $received, 'change_given' => $change, 'cost_total' => round($costTotal, 2),
                 'notes' => $notes, 'user_id' => Auth::id(),
-            ]);
+            ] + ($clientKey !== null ? ['client_key' => $clientKey] : []));
             foreach ($calc['items'] as $it) {
                 DB::insert('sale_items', array_intersect_key($it, array_flip([
                     'product_id', 'name', 'quantity', 'unit', 'unit_price', 'vat_rate', 'discount_rate', 'line_net', 'line_vat', 'line_total', 'unit_cost', 'sort_order',
@@ -202,18 +214,32 @@ final class Sales
         if ($sale['status'] !== 'completed') {
             throw new RuntimeException('Bu satış zaten iptal edilmiş.');
         }
-        if (DB::value('SELECT 1 FROM sale_returns WHERE sale_id = ? LIMIT 1', [$sale['id']])) {
-            throw new RuntimeException('Bu satıştan iade alınmış; iptal yerine kalan ürünlerin iadesini alın ya da önce iadeyi silin.');
-        }
-        $items = self::items((int) $sale['id']);
-        $products = array_map(fn ($it) => $it['product_id'] ? ProductRepo::find((int) $it['product_id']) : null, $items);
-        DB::transaction(function () use ($sale, $reason, $items, $products) {
+        DB::transaction(function () use ($sale, $reason) {
+            if (DB::value('SELECT status FROM sales WHERE id = ?', [$sale['id']]) !== 'completed') {
+                throw new RuntimeException('Bu satış zaten iptal edilmiş.');
+            }
+            if (DB::value('SELECT 1 FROM sale_returns WHERE sale_id = ? LIMIT 1', [$sale['id']])) {
+                throw new RuntimeException('Bu satıştan iade alınmış; iptal yerine kalan ürünlerin iadesini alın ya da önce iadeyi silin.');
+            }
             Stock::sync('sale', (int) $sale['id'], [], -1, $sale['sale_no'] . ' iptal');
             DB::query("DELETE FROM customer_transactions WHERE reference_type IN ('pos', 'pos_payment') AND reference_id = ?", [$sale['id']]);
             DB::update('sales', [
                 'status' => 'cancelled', 'cancelled_at' => date('Y-m-d H:i:s'), 'cancelled_by' => Auth::id(), 'cancel_reason' => $reason ?: null, 'transaction_id' => null,
             ], 'id = :id', ['id' => $sale['id']]);
         });
+    }
+
+    /**
+     * Müşteri hesabındaki hareketin bağlı olduğu geçerli satış. Bu kayıtlar satıştan ayrı silinir ya da
+     * tutarı değişirse müşteri bakiyesi ile fiş birbirini tutmaz; değişiklik satış üzerinden yapılır.
+     */
+    public static function forTransaction(array $t): ?array
+    {
+        if (!in_array($t['reference_type'], ['pos', 'pos_payment'], true)) {
+            return null;
+        }
+        return DB::one("SELECT s.* FROM sales s JOIN customer_transactions ct ON ct.id = s.transaction_id
+            WHERE s.id = ? AND s.status = 'completed'", [$t['reference_id']]);
     }
 
     /** Günün kasa özeti (iptaller hariç) */

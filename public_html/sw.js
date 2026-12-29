@@ -1,11 +1,12 @@
 // Statik dosyaları önbelleğe alır; sayfalar her zaman ağdan gelir (veriler güncel kalsın).
-const CACHE = 'nalbur-v10';
+const CACHE = 'nalbur-v11';
 const STATIC = [
     '/assets/vendor/bootstrap/bootstrap.min.css',
     '/assets/vendor/bootstrap/bootstrap.bundle.min.js',
     '/assets/vendor/icons/icons.svg',
     '/assets/css/app.css',
     '/assets/js/app.js',
+    '/assets/cevrimdisi.html',
 ];
 
 self.addEventListener('install', (e) => {
@@ -21,6 +22,11 @@ self.addEventListener('activate', (e) => {
 
 self.addEventListener('fetch', (e) => {
     const url = new URL(e.request.url);
+    // İnternet yokken açılan sayfa: tarayıcının hata sayfası yerine kendi uyarımız
+    if (e.request.mode === 'navigate' && e.request.method === 'GET' && navigator.onLine === false) {
+        e.respondWith(fetch(e.request).catch(() => caches.match('/assets/cevrimdisi.html')));
+        return;
+    }
     if (e.request.method !== 'GET' || url.origin !== location.origin || !url.pathname.startsWith('/assets/')) {
         return;
     }

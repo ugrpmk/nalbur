@@ -31,8 +31,7 @@ final class OrderController extends Controller
             'groups' => $groups,
             'count' => count($rows),
             'suppliers' => can('orders.manage') ? DB::all('SELECT id, name FROM suppliers WHERE is_active = 1 ORDER BY name') : [],
-            'lowStock' => can('orders.manage') ? (int) DB::value("SELECT COUNT(*) FROM products p WHERE p.is_active = 1 AND p.track_stock = 1 AND p.min_stock IS NOT NULL
-                AND p.stock_qty <= p.min_stock AND NOT EXISTS (SELECT 1 FROM shortages s WHERE s.product_id = p.id AND s.status = 'open')") : 0,
+            'lowStock' => can('orders.manage') ? Orders::lowStockCount() : 0,
             'openOrders' => can('orders.manage') ? (int) DB::value("SELECT COUNT(*) FROM purchase_orders WHERE status IN ('draft','sent')") : 0,
         ]);
     }
@@ -119,7 +118,7 @@ final class OrderController extends Controller
     public function addLowStock(): void
     {
         $n = Orders::addLowStock();
-        flash($n ? 'success' : 'info', $n ? "Stoğu azalan $n ürün listeye eklendi." : 'Stoğu en az seviyenin altına inen ürün yok.');
+        flash($n ? 'success' : 'info', $n ? "Stoğu azalan $n ürün listeye eklendi." : 'Eklenecek ürün yok. Listede ya da siparişte olan ürünler tekrar eklenmez.');
         redirect('/eksikler');
     }
 

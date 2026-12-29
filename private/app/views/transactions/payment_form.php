@@ -116,7 +116,7 @@ $methods = ['cash' => 'cash', 'card' => 'credit-card', 'transfer' => 'bank', 'ch
     const bal = <?= json_encode(round($balance, 2)) ?>;
     const input = document.getElementById('amount');
     const out = document.getElementById('remain-text');
-    const num = (s) => { s = String(s).trim(); if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.'); else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); return parseFloat(s) || 0; };
+    const num = (s) => { s = String(s).trim(); if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.'); else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); return parseFloat(s) || 0; };
     const fmt = (n) => n.toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' TL';
     input.addEventListener('input', () => {
         const v = num(input.value);

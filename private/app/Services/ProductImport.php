@@ -232,7 +232,7 @@ final class ProductImport
 
         if ($canCost) {
             if ($has('cost_price')) {
-                $in['cost_price'] = (string) self::num($r['cost_price']);
+                $in['cost_price'] = self::num($r['cost_price']);
             }
             if ($has('cost_currency')) {
                 $c = strtoupper($val('cost_currency'));
@@ -246,21 +246,21 @@ final class ProductImport
                 $in['cost_includes_vat'] = self::bool($val('cost_includes_vat')) ? 1 : 0;
             }
             if ($has('profit_rate')) {
-                $in['profit_rate'] = (string) self::num($r['profit_rate']);
+                $in['profit_rate'] = self::num($r['profit_rate']);
                 $in['price_mode'] = 'auto';
             } elseif ($has('sale_price')) {
-                $in['sale_price'] = (string) self::num($r['sale_price']);
+                $in['sale_price'] = self::num($r['sale_price']);
                 $in['price_mode'] = 'manual';
             } elseif (!$old) {
                 $catProfit = null;
                 if (isset($in['category_id']) && is_int($in['category_id'])) {
                     $catProfit = $lookups['category_profit'][$in['category_id']] ?? null;
                 }
-                $in['profit_rate'] = (string) ($catProfit ?? \App\Core\Settings::get('price.default_profit'));
+                $in['profit_rate'] = (float) ($catProfit ?? \App\Core\Settings::get('price.default_profit'));
                 $in['price_mode'] = 'auto';
             }
         } elseif ($has('sale_price')) {
-            $in['sale_price'] = (string) self::num($r['sale_price']);
+            $in['sale_price'] = self::num($r['sale_price']);
         }
 
         return ['in' => $in, 'old' => $old, 'error' => null, 'action' => $old ? 'update' : 'create'];

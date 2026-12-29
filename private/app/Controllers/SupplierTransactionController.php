@@ -40,7 +40,7 @@ final class SupplierTransactionController extends Controller
                 $supplier['balance'] = SupplierLedger::balance((int) $supplier['id']);
                 foreach (\App\Services\Orders::items($oid) as $it) {
                     $p = $it['product_id'] ? ProductRepo::find((int) $it['product_id']) : null;
-                    $cost = $p && can('products.cost') ? round(\App\Services\Pricing::forProduct($p)['net_cost_tl'], 2) : 0;
+                    $cost = $p && can('products.cost') ? round(\App\Services\Pricing::forProduct($p)['net_cost_tl'], 4) : 0;
                     $items[] = [
                         'product_id' => $it['product_id'], 'name' => $it['name'], 'quantity' => $it['quantity'], 'unit' => $it['unit'],
                         'unit_price' => $cost, 'vat_rate' => $p['vat_rate'] ?? 20, 'discount_rate' => 0,
@@ -254,9 +254,10 @@ final class SupplierTransactionController extends Controller
     {
         $s = DB::one('SELECT * FROM suppliers WHERE id = ?', [(int) $id]) ?? abort(404);
         $data = $this->paymentData();
-        $data += ['supplier_id' => $s['id'], 'type' => 'payment', 'doc_no' => SupplierLedger::nextDocNo('payment'), 'user_id' => Auth::id()];
+        $data += ['supplier_id' => $s['id'], 'type' => 'payment', 'user_id' => Auth::id()];
         try {
             $tid = DB::transaction(function () use ($data) {
+                $data['doc_no'] = SupplierLedger::nextDocNo('payment');
                 $tid = DB::insert('supplier_transactions', $data);
                 if (in_array($data['payment_method'], ['cheque', 'note'], true)) {
                     Cheques::syncSupplierPayment($tid, Cheques::docFromInput($data['payment_method']));

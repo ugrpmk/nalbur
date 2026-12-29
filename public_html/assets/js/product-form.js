@@ -6,9 +6,10 @@
     if (!form) return;
 
     const num = (v) => {
+        if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
         v = String(v || '').trim().replace(/\s/g, '');
         if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.');
-        else if (/^-?\d{1,3}(\.\d{3})+$/.test(v)) v = v.replace(/\./g, '');
+        else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(v)) v = v.replace(/\./g, '');
         const n = parseFloat(v);
         return Number.isFinite(n) ? n : 0;
     };
@@ -120,6 +121,96 @@
     $('barcode')?.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); $('name').focus(); }
     });
+
+    // ---- Marka ve raf: kayıtlılardan tamamla, yoksa yeni ----
+    const suggest = (id, values, noun) => {
+        const input = $(id);
+        const list = $(id + '-list');
+        if (!input || !list) return;
+        const key = (s) => s.trim().replace(/\s+/g, ' ').replace(/[İIı]/g, 'i').toLowerCase();
+        const loose = (s) => key(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        let active = -1;
+        const items = () => [...list.children];
+        const hide = () => {
+            list.classList.add('d-none');
+            input.setAttribute('aria-expanded', 'false');
+            input.removeAttribute('aria-activedescendant');
+            active = -1;
+        };
+        const mark = (i) => {
+            active = i;
+            items().forEach((el, k) => {
+                el.classList.toggle('active', k === i);
+                el.setAttribute('aria-selected', k === i ? 'true' : 'false');
+            });
+            if (i >= 0) {
+                input.setAttribute('aria-activedescendant', items()[i].id);
+                items()[i].scrollIntoView({ block: 'nearest' });
+            } else input.removeAttribute('aria-activedescendant');
+        };
+        const pick = (value) => { input.value = value; hide(); };
+        const show = (all) => {
+            const text = input.value.trim().replace(/\s+/g, ' ');
+            const t = all ? '' : loose(text);
+            const starts = values.filter((b) => loose(b).startsWith(t));
+            const inside = t ? values.filter((b) => !loose(b).startsWith(t) && loose(b).includes(t)) : [];
+            const exact = values.find((b) => key(b) === key(text));
+            const rows = [...starts, ...inside].map((b) => ({ value: b, label: b }));
+            if (exact && !all) rows.sort((a, b) => (b.value === exact) - (a.value === exact));
+            if (text && !exact) rows.push({ value: text, label: `“${text}” yeni ${noun} olarak ekle`, isNew: true });
+            if (!rows.length) return hide();
+            list.replaceChildren(...rows.map((r, i) => {
+                const el = document.createElement('button');
+                el.type = 'button';
+                el.className = 'ac-item';
+                el.id = id + '-opt-' + i;
+                el.tabIndex = -1;
+                el.setAttribute('role', 'option');
+                el.dataset.value = r.value;
+                const span = document.createElement(r.isNew ? 'strong' : 'span');
+                span.textContent = r.label;
+                el.append(span);
+                return el;
+            }));
+            list.classList.remove('d-none');
+            input.setAttribute('aria-expanded', 'true');
+            // Yazılanla başlayan kayıt varsa Enter onu tamamlar, yoksa yeni kayıt satırı seçilidir
+            // ("A1" yazarken "A10" kendiliğinden seçilmez)
+            const best = exact ? 0 : starts.findIndex((b) => !(/\d$/.test(t) && /^\d/.test(loose(b).slice(t.length))));
+            mark(!t ? -1 : (best >= 0 ? best : rows.length - 1));
+        };
+        input.addEventListener('focus', () => show(true));
+        input.addEventListener('click', () => { if (list.classList.contains('d-none')) show(true); });
+        input.addEventListener('input', () => show(false));
+        input.addEventListener('keydown', (e) => {
+            const open = !list.classList.contains('d-none');
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (!open) return show(true);
+                const n = items().length;
+                mark(e.key === 'ArrowDown' ? (active + 1) % n : (active <= 0 ? n - 1 : active - 1));
+            } else if (e.key === 'Enter' && open && active >= 0) {
+                e.preventDefault();
+                pick(items()[active].dataset.value);
+            } else if (e.key === 'Escape' && open) {
+                e.preventDefault();
+                hide();
+            }
+        });
+        // Listeye basınca alan odağı kaybetmesin
+        list.addEventListener('mousedown', (e) => e.preventDefault());
+        list.addEventListener('click', (e) => {
+            const el = e.target.closest('.ac-item');
+            if (el) pick(el.dataset.value);
+        });
+        input.addEventListener('blur', () => {
+            const exact = values.find((b) => key(b) === key(input.value));
+            if (exact && !productId) input.value = exact;
+            hide();
+        });
+    };
+    suggest('brand', cfg.brands || [], 'marka');
+    suggest('shelf', cfg.shelves || [], 'raf');
 
     // ---- Kategori ekle ----
     $('add-category')?.addEventListener('click', async () => {

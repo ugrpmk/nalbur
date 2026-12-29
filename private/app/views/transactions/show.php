@@ -26,6 +26,11 @@ $editUrl = match ($t['type']) {
                 </div>
                 <?php if ($t['reference_type'] === 'sale_return' && ($saleId = \App\Core\DB::value('SELECT sale_id FROM sale_returns WHERE id = ?', [$t['reference_id']]))): ?>
                     <a href="/satislar/<?= (int) $saleId ?>" class="btn btn-light btn-sm">Satış fişine git</a>
+                <?php elseif (!empty($posSale)): ?>
+                    <div class="d-flex flex-column gap-2">
+                        <?php if (can('sales.history') || can('sales.return')): ?><a href="/satislar/<?= (int) $posSale['id'] ?>" class="btn btn-light btn-sm">Satış fişine git</a><?php endif ?>
+                        <?php if ($t['type'] === 'sale' && can('credit.edit')): ?><a href="<?= $editUrl ?>" class="btn btn-light btn-sm"><?= icon('pencil') ?> Vade / açıklama</a><?php endif ?>
+                    </div>
                 <?php elseif ($editUrl && can('credit.edit') && ($t['type'] !== 'return' || can('sales.return'))): ?>
                     <a href="<?= $editUrl ?>" class="btn btn-light btn-sm"><?= icon('pencil') ?> Düzenle</a>
                 <?php elseif (can('credit.edit')): ?>

@@ -47,6 +47,47 @@ final class ProductRepo
         return DB::all('SELECT * FROM product_categories' . ($activeOnly ? ' WHERE is_active = 1' : '') . ' ORDER BY sort_order, name');
     }
 
+    /** Formda önerilen serbest metin alanları */
+    private const SUGGEST = ['brand', 'shelf'];
+
+    /** Ürünlerde kullanılan markalar / raflar, ada göre; farklı yazımlardan en çok kullanılanı */
+    public static function suggestions(string $field): array
+    {
+        if (!in_array($field, self::SUGGEST, true)) {
+            throw new \InvalidArgumentException($field);
+        }
+        $out = [];
+        foreach (DB::all("SELECT MIN($field) AS v FROM products WHERE $field IS NOT NULL AND $field <> '' GROUP BY BINARY $field ORDER BY COUNT(*) DESC, MIN(id)") as $r) {
+            $out[self::textKey($r['v'])] ??= $r['v'];
+        }
+        $out = array_values($out);
+        usort($out, fn ($a, $b) => strnatcmp(self::sortKey($a), self::sortKey($b)));
+        return $out;
+    }
+
+    /** Yazılan değer büyük/küçük harf farkıyla zaten varsa kayıtlı yazımı, yoksa yazılanı döndürür */
+    public static function existingValue(string $field, string $value): string
+    {
+        $key = self::textKey($value);
+        foreach (self::suggestions($field) as $v) {
+            if (self::textKey($v) === $key) {
+                return $v;
+            }
+        }
+        return $value;
+    }
+
+    public static function textKey(string $value): string
+    {
+        $s = strtr(trim($value), ['İ' => 'i', 'I' => 'i', 'ı' => 'i']);
+        return preg_replace('/\s+/u', ' ', mb_strtolower($s, 'UTF-8')) ?? $s;
+    }
+
+    private static function sortKey(string $s): string
+    {
+        return strtr(self::textKey($s), ['ç' => 'c~', 'ğ' => 'g~', 'ö' => 'o~', 'ş' => 's~', 'ü' => 'u~']);
+    }
+
     public static function units(): array
     {
         return DB::all('SELECT * FROM units WHERE is_active = 1 ORDER BY sort_order, name');

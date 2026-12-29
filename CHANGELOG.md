@@ -1,5 +1,26 @@
 # Değişiklikler
 
+## 1.6.4 — 2026-12-29 (Hata düzeltmeleri, internet uyarısı)
+- Virgülden sonra üç hanesi olan sayılar 1000 katına çıkıyordu (1,125 → 1.125); hızlı satış, veresiye / alış / teklif düzenleme ve Excel aktarımında düzeltildi
+- İnternet kesilince uyarı çıkar; form gönderilmez, yazılanlar ekranda kalır. Hızlı satışta son satış cihazda saklanır, bağlantı gelince kaydedilir
+- Aynı sepet yeniden gönderilirse ikinci satış açılmaz (veritabanı güncellemesi gerekir)
+- Sepet beklerken fiyatı değişen ürün eski fiyatla satılmaz; yeni fiyat sepete yazılır ve uyarılır
+- Aynı anda yapılan kayıtlar aynı belge numarasını almaz; teknik veritabanı mesajı ekrana çıkmaz
+- Hızlı satıştan gelen veresiye ve peşin ödeme kaydı müşteri hesabından silinemez; satış fişinden iptal ya da iade edilir. Vade ve açıklama değiştirilebilir
+- Stoğu azalanları ekle: siparişte olan ürünler tekrar eklenmez
+- Kuruşun altındaki fiyatlar (0,085 TL gibi) alış formunda ve maliyet güncellemede yuvarlanmaz
+- Yedek gönderilemezse her 5 dakikada bir yeni yedek alınmaz; yedek sunucuda kalır, yöneticiye bildirim gider
+
+## 1.6.3 — 2026-12-29 (Raf / yer önerisi)
+- Raf / yer alanı da Marka gibi kayıtlı rafları listeler, yazdıkça tamamlar; listede yoksa yeni raf olarak eklenir
+
+## 1.6.2 — 2026-12-29 (Marka önerisi)
+- Ürün formunda Marka alanına girince kayıtlı markalar listelenir, yazdıkça süzülür; Enter ya da dokunma ile tamamlanır. Listede yoksa yeni marka olarak eklenir
+- Kayıtlı bir marka farklı büyük/küçük harfle yazılırsa kayıtlı yazımı kullanılır ("bosch" → "Bosch")
+
+## 1.6.1 — 2026-12-28 (Ürün eklemede barkod seçili)
+- Yeni ürün sayfası açılınca imleç Barkod alanında gelir; okutunca Ürün adı alanına geçer. Barkod dolu geldiyse ya da ürün düzenleniyorsa alan kendiliğinden seçilmez
+
 ## 1.6.0 — 2026-12-23 (Açık kaynak)
 - Barkod Sistemi ücretsiz ve açık kaynak: GNU GPL sürüm 2 ya da sonrası (LICENSE); kütüphane lisansları UCUNCU-TARAF.md dosyasında
 - Panelden GitHub güncellemesi kaldırıldı; güncelleme zip'i açıp Sistem → Güncellemeleri uygula ile yapılır. Kayıtlı GitHub erişim anahtarı bu adımda veritabanından silinir

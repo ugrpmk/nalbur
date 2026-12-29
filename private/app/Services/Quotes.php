@@ -121,6 +121,11 @@ final class Quotes
         }
         $items = self::items((int) $q['id']);
         return DB::transaction(function () use ($q, $items, $dueDate) {
+            // Düğmeye iki kez basılırsa ikinci istek burada durur
+            $tid = DB::value('SELECT transaction_id FROM quotes WHERE id = ?', [$q['id']]);
+            if ($tid && DB::value('SELECT 1 FROM customer_transactions WHERE id = ?', [$tid])) {
+                throw new \RuntimeException('Bu teklif zaten veresiyeye aktarılmış.');
+            }
             $tid = DB::insert('customer_transactions', [
                 'customer_id' => $q['customer_id'], 'type' => 'sale', 'doc_no' => Ledger::nextDocNo('sale'), 'trans_date' => date('Y-m-d'),
                 'due_date' => $dueDate, 'description' => 'Teklif ' . $q['quote_no'] . ($q['subject'] ? ' — ' . $q['subject'] : ''),

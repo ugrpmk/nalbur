@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-define('APP_VERSION', '1.6.0');
+define('APP_VERSION', '1.6.4');
 define('PRIVATE_PATH', dirname(__DIR__));
 define('APP_PATH', __DIR__);
 define('STORAGE_PATH', PRIVATE_PATH . '/storage');

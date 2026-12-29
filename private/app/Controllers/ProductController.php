@@ -116,6 +116,8 @@ final class ProductController extends Controller
             'title' => $title,
             'p' => $p,
             'categories' => ProductRepo::categories(),
+            'brands' => ProductRepo::suggestions('brand'),
+            'shelves' => ProductRepo::suggestions('shelf'),
             'units' => ProductRepo::units(),
             'vatRates' => ProductRepo::vatRates(),
             'rates' => array_map(fn ($c) => Rates::sell($c), array_combine(array_keys(Rates::CURRENCIES), array_keys(Rates::CURRENCIES))),
@@ -262,7 +264,7 @@ final class ProductController extends Controller
         }
         if (can('products.cost')) {
             $calc = Pricing::forProduct($p);
-            $out['cost_tl'] = round($calc['gross_cost_tl'], 2);
+            $out['cost_tl'] = round($calc['gross_cost_tl'], 4);
             $out['profit_rate'] = $calc['real_profit_rate'] !== null ? round($calc['real_profit_rate'], 1) : null;
         }
         return $out;

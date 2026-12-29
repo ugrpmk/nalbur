@@ -33,7 +33,7 @@ $stockEnabled = setting('stock.enabled') === '1';
                         <div class="col-md-7 mb-3">
                             <label class="form-label" for="barcode">Barkod</label>
                             <div class="input-group">
-                                <input class="form-control font-monospace<?= $inv('barcode') ?>" id="barcode" name="barcode" value="<?= e($v('barcode')) ?>" inputmode="numeric" placeholder="Okutun veya yazın">
+                                <input class="form-control font-monospace<?= $inv('barcode') ?>" id="barcode" name="barcode" value="<?= e($v('barcode')) ?>" inputmode="numeric" placeholder="Okutun veya yazın"<?= $isNew && (string) $v('barcode') === '' ? ' autofocus' : '' ?>>
                                 <button type="button" class="btn btn-light" id="scan-btn" title="Kamerayla okut"><?= icon('upc-scan') ?></button>
                                 <button type="button" class="btn btn-light" id="gen-barcode" title="Otomatik barkod oluştur"><?= icon('magic') ?></button>
                             </div>
@@ -60,7 +60,10 @@ $stockEnabled = setting('stock.enabled') === '1';
                         </div>
                         <div class="col-md-6 mb-3">
                             <label class="form-label" for="brand">Marka</label>
-                            <input class="form-control" id="brand" name="brand" value="<?= e($v('brand')) ?>" maxlength="100">
+                            <div class="autocomplete">
+                                <input class="form-control" id="brand" name="brand" value="<?= e($v('brand')) ?>" maxlength="100" placeholder="Seçin veya yazın" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="brand-list">
+                                <div class="ac-list d-none" id="brand-list" role="listbox" aria-label="Markalar"></div>
+                            </div>
                         </div>
                         <div class="col-6 col-md-4 mb-3">
                             <label class="form-label" for="unit_id">Birim</label>
@@ -80,7 +83,10 @@ $stockEnabled = setting('stock.enabled') === '1';
                         </div>
                         <div class="col-md-4 mb-3">
                             <label class="form-label" for="shelf">Raf / yer</label>
-                            <input class="form-control" id="shelf" name="shelf" value="<?= e($v('shelf')) ?>" maxlength="50" placeholder="Ör. A3">
+                            <div class="autocomplete">
+                                <input class="form-control" id="shelf" name="shelf" value="<?= e($v('shelf')) ?>" maxlength="50" placeholder="Ör. A3" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="shelf-list">
+                                <div class="ac-list d-none" id="shelf-list" role="listbox" aria-label="Raflar"></div>
+                            </div>
                         </div>
                     </div>
                     <label class="form-label" for="notes">Not</label>
@@ -231,6 +237,8 @@ $stockEnabled = setting('stock.enabled') === '1';
 
 <script>
 window.PRODUCT_FORM = {
+    brands: <?= json_encode($brands, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>,
+    shelves: <?= json_encode($shelves, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG) ?>,
     rates: <?= json_encode($rates) ?>,
     rounding: <?= json_encode((float) setting('price.rounding')) ?>,
     canCost: <?= $canCost ? 'true' : 'false' ?>

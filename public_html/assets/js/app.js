@@ -31,16 +31,125 @@
     });
 
     // Fetch yardımcısı (CSRF başlığı ile)
+    // Hata: err.status (HTTP kodu), err.data (sunucu yanıtı), err.network (sunucuya ulaşılamadı / yanıt yarım kaldı)
     window.api = async (url, options = {}) => {
         const token = document.querySelector('meta[name="csrf-token"]')?.content || '';
-        const res = await fetch(url, {
-            ...options,
-            headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-Token': token, 'Accept': 'application/json', ...(options.headers || {}) },
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || 'İşlem başarısız');
+        const lost = () => {
+            window.Net.check();
+            return Object.assign(new Error('İnternet bağlantısı yok ya da sunucuya ulaşılamıyor.'), { network: true });
+        };
+        let res;
+        try {
+            res = await fetch(url, {
+                ...options,
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-Token': token, 'Accept': 'application/json', ...(options.headers || {}) },
+            });
+        } catch (e) {
+            throw lost();
+        }
+        let data = {};
+        try {
+            data = await res.json();
+        } catch (e) {
+            if (res.ok || [502, 503, 504].includes(res.status)) throw lost();
+        }
+        if (!res.ok) throw Object.assign(new Error(data.error || 'İşlem başarısız'), { status: res.status, data });
         return data;
     };
+
+    // ---------- İnternet bağlantısı ----------
+    // Bağlantı kopunca uyarır, form göndermeyi ve sayfadan ayrılmayı durdurur; yazılanlar ekranda kalır.
+    window.Net = (() => {
+        let online = true;
+        let running = null;
+        let hideTimer = null;
+        let okAt = Date.now();
+
+        const bar = (text, ok) => {
+            let el = document.getElementById('net-bar');
+            if (!el) {
+                el = document.createElement('div');
+                el.id = 'net-bar';
+                el.setAttribute('role', 'status');
+                document.body.appendChild(el);
+            }
+            clearTimeout(hideTimer);
+            el.className = 'net-bar is-open ' + (ok ? 'ok' : 'off');
+            el.textContent = text;
+            if (ok) hideTimer = setTimeout(() => el.classList.remove('is-open'), 4000);
+        };
+        const set = (state) => {
+            if (state) okAt = Date.now();
+            if (state === online) return;
+            online = state;
+            bar(state ? 'İnternet geldi, devam edebilirsiniz.' : 'İnternet bağlantısı yok. Yazdıklarınız ekranda duruyor, sayfayı kapatmayın.', state);
+            window.dispatchEvent(new Event(state ? 'net:online' : 'net:offline'));
+        };
+        // Küçük bir dosya istenir; hangi yanıt gelirse gelsin sunucuya ulaşılıyor demektir
+        const ping = async () => {
+            if (navigator.onLine === false) return false;
+            const ctl = new AbortController();
+            const t = setTimeout(() => ctl.abort(), 8000);
+            try {
+                await fetch('/robots.txt?ping=' + Date.now(), { method: 'HEAD', cache: 'no-store', signal: ctl.signal });
+                return true;
+            } catch (e) {
+                return false;
+            } finally {
+                clearTimeout(t);
+            }
+        };
+        // Tek seferlik aksama uyarı çıkarmasın diye ikinci kez denenir
+        const check = () => {
+            running ??= (async () => {
+                let ok = await ping();
+                if (!ok && online && navigator.onLine !== false) {
+                    await new Promise((r) => setTimeout(r, 1000));
+                    ok = await ping();
+                }
+                set(ok);
+                return ok;
+            })().finally(() => { running = null; });
+            return running;
+        };
+
+        window.addEventListener('offline', () => set(false));
+        window.addEventListener('online', check);
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+        setInterval(() => { if (!document.hidden && (!online || Date.now() - okAt > 25000)) check(); }, 5000);
+
+        // Form gönderilmeden önce bağlantı denetlenir; yoksa tarayıcı hata sayfasına geçip yazılanları siler
+        const waiting = new WeakSet();
+        const passed = new WeakSet();
+        window.addEventListener('submit', async (ev) => {
+            const form = ev.target;
+            if ((form.getAttribute('method') || '').toLowerCase() !== 'post' || !form.hasAttribute('action') || form.target || !form.requestSubmit) return;
+            if (passed.has(form)) return;
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            if (waiting.has(form)) return;
+            waiting.add(form);
+            const submitter = ev.submitter;
+            const ok = await check();
+            waiting.delete(form);
+            if (!ok) {
+                bar('İnternet yok, kaydedilmedi. Yazdıklarınız duruyor; bağlantı gelince yeniden kaydedin.', false);
+                return;
+            }
+            passed.add(form);
+            try { form.requestSubmit(submitter || undefined); } finally { passed.delete(form); }
+        }, true);
+        window.addEventListener('click', (ev) => {
+            if (online) return;
+            const a = ev.target.closest?.('a[href]');
+            if (!a || a.target || a.origin !== location.origin || (a.getAttribute('href') || '').startsWith('#')) return;
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            bar('İnternet yok, sayfa açılamıyor. Bağlantı gelince haber vereceğiz.', false);
+        }, true);
+
+        return { check, isOnline: () => online };
+    })();
 
     // Barkod okuyucu koruması: okuyucu kodun ardından iki Enter (CR+LF) ya da aynı kodu art arda gönderebilir.
     // window.scanOnce(kod, async () => {...}) aynı okumayı bir kez işler.

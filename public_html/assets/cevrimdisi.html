@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>İnternet bağlantısı yok</title>
+<style>
+body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #eef0f2; color: #23262b; font: 16px/1.5 system-ui, sans-serif; }
+main { background: #fff; border-radius: 14px; padding: 28px 24px; max-width: 340px; margin: 16px; text-align: center; }
+h1 { font-size: 1.25rem; margin: 0 0 8px; }
+button { margin-top: 12px; width: 100%; padding: 12px; border: 0; border-radius: 10px; background: #23262b; color: #fff; font: inherit; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+<h1>İnternet bağlantısı yok</h1>
+<p>Bağlantı gelince sayfa kendiliğinden açılır.</p>
+<button type="button" onclick="location.reload()">Yeniden dene</button>
+</main>
+<script>addEventListener('online', () => location.reload());</script>
+</body>
+</html>

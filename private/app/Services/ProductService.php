@@ -117,11 +117,20 @@ final class ProductService
             return [null, $errors];
         }
 
+        // Elle girişte "bosch" yazılırsa kayıtlı "Bosch" kullanılır; aynı üründe yalnız yazımı düzeltmek serbest
+        $known = function (string $field, int $max) use ($str, $old, $source): ?string {
+            $v = mb_substr(trim((string) $str($field)), 0, $max);
+            if ($v !== '' && $source === 'manual' && (!$old || ProductRepo::textKey((string) $old[$field]) !== ProductRepo::textKey($v))) {
+                $v = ProductRepo::existingValue($field, $v);
+            }
+            return $v !== '' ? $v : null;
+        };
+
         $data = [
             'stock_code' => $stockCode,
             'barcode' => $barcode !== '' ? $barcode : null,
             'name' => mb_substr($name, 0, 200),
-            'brand' => mb_substr((string) $str('brand'), 0, 100) ?: null,
+            'brand' => $known('brand', 100),
             'category_id' => $categoryId,
             'unit_id' => $unitId,
             'vat_rate_id' => $vatId,
@@ -132,7 +141,7 @@ final class ProductService
             'profit_rate' => max(-99.99, min(99999, round($profit, 2))),
             'price_mode' => $mode,
             'sale_price' => round($sale, 2),
-            'shelf' => mb_substr((string) $str('shelf'), 0, 50) ?: null,
+            'shelf' => $known('shelf', 50),
             'notes' => (string) $str('notes') ?: null,
             'is_active' => $has('is_active') ? (int) !empty($in['is_active']) : (int) ($old['is_active'] ?? 1),
             'is_favorite' => $has('is_favorite') ? (int) !empty($in['is_favorite']) : (int) ($old['is_favorite'] ?? 0),
@@ -156,6 +165,10 @@ final class ProductService
                 $id = (int) $old['id'];
             } else {
                 $data['created_by'] = $userId;
+                if ($autoCode) {
+                    // Sıra kilidi altında yeniden verilir; aynı anda eklenen iki ürün aynı kodu almasın
+                    $data['stock_code'] = $stockCode = ProductCodes::nextStockCode();
+                }
                 $id = DB::insert('products', $data);
             }
             if ($autoCode) {

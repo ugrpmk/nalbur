@@ -27,7 +27,7 @@ final class Scheduler
                 'label' => 'Otomatik yedek',
                 'daily' => (string) Settings::get('backup.time'),
                 'enabled' => Settings::get('backup.enabled') === '1',
-                'run' => fn () => basename(Backup::scheduled()),
+                'run' => fn () => Backup::scheduled(),
             ],
             'notify_daily' => [
                 'label' => 'Günlük bildirim özeti',

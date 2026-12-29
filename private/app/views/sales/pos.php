@@ -186,6 +186,7 @@ $canCredit = can('credit.add') && can('customers.view');
 window.POS = {
     favorites: <?= json_encode($favorites, JSON_UNESCAPED_UNICODE) ?>,
     canDiscount: <?= $canDiscount ? 'true' : 'false' ?>,
+    safeRetry: <?= \App\Core\DB::columnExists('sales', 'client_key') ? 'true' : 'false' ?>,
     canCredit: <?= $canCredit ? 'true' : 'false' ?>,
     canQuickCustomer: <?= $canQuickCustomer ? 'true' : 'false' ?>,
 };

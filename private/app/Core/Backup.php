@@ -113,23 +113,41 @@ final class Backup
         $path = self::create();
         $size = format_bytes((int) filesize($path));
         $caption = Settings::get('company.name') . ' yedeği - ' . date('d.m.Y H:i') . ' (' . $size . ')';
+        self::cleanup();
 
+        // Gönderim hatası görevi başarısız saymaz; sayılırsa görev tekrar çalışıp her seferinde yeni yedek alır
+        $failed = [];
         if (Settings::get('backup.send_telegram') === '1' && Telegram::isConfigured()) {
-            if (filesize($path) < 49 * 1024 * 1024) {
-                Telegram::sendDocument($path, $caption);
-            } else {
-                Telegram::send('Yedek alındı ancak Telegram sınırı (50 MB) aşıldığı için gönderilemedi: ' . $size);
+            try {
+                if (filesize($path) < 49 * 1024 * 1024) {
+                    Telegram::sendDocument($path, $caption);
+                } else {
+                    Telegram::send('Yedek alındı ancak Telegram sınırı (50 MB) aşıldığı için gönderilemedi: ' . $size);
+                }
+            } catch (\Throwable $e) {
+                $failed[] = 'Telegram (' . $e->getMessage() . ')';
             }
         }
         if (Settings::get('backup.send_mail') === '1' && Mailer::isConfigured()) {
-            if (filesize($path) < 15 * 1024 * 1024) {
-                Mailer::notify('Günlük yedek', '<p>' . e($caption) . '</p>', [['path' => $path]]);
-            } else {
-                Mailer::notify('Günlük yedek', '<p>Yedek alındı ancak dosya e-posta için büyük: ' . e($size) . '</p>');
+            try {
+                if (filesize($path) < 15 * 1024 * 1024) {
+                    Mailer::notify('Günlük yedek', '<p>' . e($caption) . '</p>', [['path' => $path]]);
+                } else {
+                    Mailer::notify('Günlük yedek', '<p>Yedek alındı ancak dosya e-posta için büyük: ' . e($size) . '</p>');
+                }
+            } catch (\Throwable $e) {
+                $failed[] = 'e-posta (' . $e->getMessage() . ')';
             }
         }
-        self::cleanup();
-        return $path;
+        if (!$failed) {
+            return basename($path);
+        }
+        $msg = 'Yedek alındı ve sunucuda duruyor (' . basename($path) . ') ancak gönderilemedi: ' . implode('; ', $failed);
+        error_log($msg);
+        if (DB::tableExists('notifications')) {
+            \App\Services\Notifier::cronFailed('backup_send', 'Yedek gönderimi', $msg);
+        }
+        return $msg;
     }
 
     private static function dumpDatabase(string $file): void

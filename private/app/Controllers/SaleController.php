@@ -35,6 +35,7 @@ final class SaleController extends Controller
         $raw = (array) ($_POST['items'] ?? []);
         $canDiscount = can('sales.discount');
         $items = [];
+        $newPrices = [];
         foreach ($raw as $it) {
             $qty = parse_decimal($it['quantity'] ?? '1');
             if ($qty <= 0) {
@@ -45,6 +46,12 @@ final class SaleController extends Controller
             $name = trim((string) ($it['name'] ?? ''));
             if ($p) {
                 $price = $canDiscount ? parse_decimal($it['unit_price'] ?? $p['sale_price']) : (float) $p['sale_price'];
+                // Sepet beklerken fiyat değiştiyse eski fiyatla satılmaz; elle verilen fiyata dokunulmaz
+                $list = ($it['list_price'] ?? '') !== '' ? parse_decimal($it['list_price']) : null;
+                $shown = parse_decimal($it['unit_price'] ?? $p['sale_price']);
+                if (abs($shown - (float) $p['sale_price']) > 0.004 && (!$canDiscount || ($list !== null && abs($shown - $list) < 0.005))) {
+                    $newPrices[(int) $p['id']] = ['name' => $p['name'], 'old' => $shown, 'price' => (float) $p['sale_price']];
+                }
                 $items[] = [
                     'product_id' => (int) $p['id'], 'name' => mb_substr($p['name'], 0, 200), 'quantity' => $qty, 'unit' => $p['unit_short'] ?: null,
                     'unit_price' => $price, 'vat_rate' => (float) $p['vat_rate'], 'discount_rate' => $canDiscount ? parse_decimal($it['discount_rate'] ?? '0') : 0,
@@ -57,6 +64,12 @@ final class SaleController extends Controller
                 ];
             }
         }
+        $key = (string) input('client_key', '');
+        $key = preg_match('/^[A-Za-z0-9-]{12,40}$/', $key) ? $key : null;
+        // Daha önce kaydedilmiş sepet yeniden gönderildiyse fiyat denetimi değil, kayıtlı satış döner
+        if ($newPrices && !($key && DB::columnExists('sales', 'client_key') && DB::value('SELECT 1 FROM sales WHERE client_key = ?', [$key]))) {
+            json_response(['error' => 'Fiyatı değişen ürün var.', 'prices' => $newPrices], 409);
+        }
         $target = $canDiscount && input('target', '') !== '' ? parse_decimal(input('target')) : null;
         $customerId = (int) input('customer_id', 0) ?: null;
         $pay = [
@@ -65,11 +78,13 @@ final class SaleController extends Controller
             'transfer' => parse_decimal(input('transfer', '0')),
         ];
         try {
-            $r = Sales::create($items, $pay, $customerId, $target, mb_substr(trim((string) input('notes', '')), 0, 500) ?: null);
+            $r = Sales::create($items, $pay, $customerId, $target, mb_substr(trim((string) input('notes', '')), 0, 500) ?: null, $key);
         } catch (RuntimeException $e) {
             json_response(['error' => $e->getMessage()], 422);
         }
-        Logger::log('sale.create', sprintf('Satış %s: %s (%s)', $r['sale_no'], money($r['total']), Sales::METHODS[$r['method']]), 'sale', $r['id']);
+        if (empty($r['duplicate'])) {
+            Logger::log('sale.create', sprintf('Satış %s: %s (%s)', $r['sale_no'], money($r['total']), Sales::METHODS[$r['method']]), 'sale', $r['id']);
+        }
         json_response($r + [
             'ok' => true,
             'receipt_url' => '/satislar/' . $r['id'] . '/fis',

@@ -79,18 +79,48 @@ final class DB
         return self::query($sql, array_merge($params, $whereParams))->rowCount();
     }
 
+    /**
+     * Kayıt işlemleri sırayla yapılır: iki kasa aynı anda kaydederse ikincisi birkaç milisaniye bekler.
+     * Böylece aynı belge numarası verilmez, aynı ürün iki kez iade alınamaz.
+     */
     public static function transaction(callable $fn): mixed
     {
         $pdo = self::pdo();
-        $pdo->beginTransaction();
-        try {
-            $result = $fn();
-            $pdo->commit();
-            return $result;
-        } catch (\Throwable $e) {
-            $pdo->rollBack();
-            throw $e;
+        $lock = 'nalbur_kayit_' . substr(md5((string) env('DB_NAME', '')), 0, 12);
+        if ((string) self::value('SELECT GET_LOCK(?, 15)', [$lock]) === '0') {
+            throw new \RuntimeException('Şu anda başka bir kayıt yapılıyor. Lütfen birkaç saniye sonra tekrar deneyin.');
         }
+        try {
+            $pdo->beginTransaction();
+            try {
+                $result = $fn();
+                $pdo->commit();
+                return $result;
+            } catch (\Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $e;
+            }
+        } catch (\PDOException $e) {
+            // Veritabanının teknik mesajı ekrana çıkmasın
+            error_log('Kayıt hatası: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+            throw new \RuntimeException('Kayıt yapılamadı, hiçbir değişiklik kaydedilmedi. Lütfen tekrar deneyin.', 0, $e);
+        } finally {
+            try {
+                self::value('SELECT RELEASE_LOCK(?)', [$lock]);
+            } catch (\PDOException) {
+                // Bağlantı koptuysa kilit zaten bırakılmıştır
+            }
+        }
+    }
+
+    public static function columnExists(string $table, string $column): bool
+    {
+        return (bool) self::value(
+            'SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?',
+            [$table, $column]
+        );
     }
 
     public static function tableExists(string $table): bool

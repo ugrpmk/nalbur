@@ -6,15 +6,20 @@ document.addEventListener('DOMContentLoaded', () => {
     const STORE = 'pos.cart.v1';
 
     const num = (v) => {
+        // Sayı olarak gelen değerde nokta ondalıktır; yazılan metinde "1.500" binlik ayraçtır
+        if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
         let s = String(v ?? '').trim().replace(/\s/g, '').replace(/TL$/i, '');
         if (s === '') return 0;
         if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-        else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+        else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
         const n = parseFloat(s);
         return Number.isFinite(n) ? n : 0;
     };
     const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
     const fmt = (n) => Number(n).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const fmtPrice = (n) => Number(n).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+    // Sunucuya giden sayı virgülle yazılır: 1.125 → "1,125" (nokta binlik sayılırdı)
+    const wire = (v) => (typeof v === 'number' ? String(v).replace('.', ',') : String(v ?? ''));
     const fmtQty = (n) => Number(n).toLocaleString('tr-TR', { maximumFractionDigits: 3 });
     const money = (n) => fmt(n) + ' TL';
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -45,10 +50,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const nameIn = node.querySelector('.pos-name');
             const nameTx = node.querySelector('.pos-name-text');
             if (free) { nameIn.value = l.name || ''; nameTx.remove(); } else { nameIn.remove(); nameTx.textContent = l.name; }
-            node.querySelector('.pos-meta').textContent = (l.unit ? l.unit + ' · ' : '') + money(num(l.unit_price)) + (num(l.discount_rate) ? ' · isk. %' + fmtQty(num(l.discount_rate)) : '');
+            node.querySelector('.pos-meta').textContent = (l.unit ? l.unit + ' · ' : '') + fmtPrice(num(l.unit_price)) + ' TL' + (num(l.discount_rate) ? ' · isk. %' + fmtQty(num(l.discount_rate)) : '');
             node.querySelector('[data-f=quantity]').value = fmtQty(num(l.quantity));
             const price = node.querySelector('[data-f=unit_price]');
-            price.value = l.unit_price === '' ? '' : fmt(num(l.unit_price));
+            price.value = l.unit_price === '' ? '' : fmtPrice(num(l.unit_price));
             price.readOnly = !free && !cfg.canDiscount;
             price.tabIndex = price.readOnly ? -1 : 0;
             node.querySelector('.pos-line-total').textContent = fmt(lineTotal(l));
@@ -83,7 +88,7 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
             state.lines.unshift({
                 product_id: p.id, name: p.name, unit: p.unit, unit_price: p.sale_price, vat_rate: p.vat_rate,
-                discount_rate: 0, quantity: qty, allow_decimal: p.allow_decimal,
+                discount_rate: 0, quantity: qty, allow_decimal: p.allow_decimal, list_price: p.sale_price,
             });
         }
         render();
@@ -382,7 +387,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function pay(kind) {
-        if (busy || !validCart()) return;
+        if (busy || state.pending || !validCart()) return;
         const t = total();
         if (kind === 'cash') {
             $('pc-total').textContent = money(t);
@@ -456,30 +461,105 @@ document.addEventListener('DOMContentLoaded', () => {
         submit(v);
     });
 
+    // Sepetin anahtarı: sunucu aynı anahtarla gelen ikinci gönderimi yeni satış saymaz
+    const newKey = () => Date.now().toString(36) + '-' + Array.from(crypto.getRandomValues(new Uint32Array(3)), (n) => n.toString(36)).join('');
+
     async function submit(payment) {
         if (busy) return;
         busy = true;
         document.body.classList.add('is-busy');
+        state.key = state.key || newKey();
+        save();
         const fd = new FormData();
+        fd.append('client_key', state.key);
         state.lines.slice().reverse().forEach((l, i) => {
-            ['product_id', 'name', 'quantity', 'unit', 'unit_price', 'vat_rate', 'discount_rate'].forEach((k) => fd.append(`items[${i}][${k}]`, l[k] ?? ''));
+            ['product_id', 'name', 'quantity', 'unit', 'unit_price', 'vat_rate', 'discount_rate', 'list_price'].forEach((k) => fd.append(`items[${i}][${k}]`, wire(l[k])));
         });
         if (state.customer) fd.append('customer_id', state.customer.id);
-        if (cfg.canDiscount && state.target && num(state.target) < gross()) fd.append('target', num(state.target));
-        ['cash', 'card', 'transfer'].forEach((k) => fd.append(k, payment[k] || 0));
+        if (cfg.canDiscount && state.target && num(state.target) < gross()) fd.append('target', wire(num(state.target)));
+        ['cash', 'card', 'transfer'].forEach((k) => fd.append(k, wire(payment[k] || 0)));
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 25000);
         try {
-            const r = await api('/satis', { method: 'POST', body: fd });
+            const r = await api('/satis', { method: 'POST', body: fd, signal: ctl.signal });
+            hidePending();
+            if (r.duplicate && !r.same) {
+                // İlk gönderim kaydedilmiş, sonra sepet ya da ödeme değiştirilmiş
+                state.pending = null;
+                state.key = null;
+                save();
+                alert(`Bu sepet daha önce ${r.sale_no} numarasıyla kaydedilmiş (${money(r.total)}). Sonradan yaptığınız değişiklik kaydedilmedi.\n\nYanlışsa Satışlar sayfasından o fişi iptal edin. Doğruysa sepeti boşaltın.`);
+                return;
+            }
             showDone(r);
             state = { lines: [], customer: null, target: '' };
             render();
             renderCustomer();
         } catch (e) {
-            alert(e.message);
+            if (e.network || [401, 419].includes(e.status)) {
+                state.pending = { payment, total: total() };
+                save();
+                showPending(!e.network);
+                return;
+            }
+            state.pending = null;
+            save();
+            hidePending();
+            if (e.data?.prices) applyPrices(e.data.prices);
+            else alert(e.message);
         } finally {
+            clearTimeout(timer);
             busy = false;
             document.body.classList.remove('is-busy');
         }
     }
+
+    // Sepet beklerken fiyatı değişen ürünler güncellenir; elle verilmiş fiyat aynı kalır
+    function applyPrices(prices) {
+        const changed = [];
+        state.lines.forEach((l) => {
+            const p = prices[l.product_id];
+            if (!p || Math.abs(num(l.unit_price) - p.old) > 0.004) return;
+            l.unit_price = p.price;
+            l.list_price = p.price;
+            changed.push(`${p.name}: ${money(p.old)} → ${money(p.price)}`);
+        });
+        render();
+        alert('Sepet beklerken fiyatı değişen ürün var, yeni fiyat sepete yazıldı:\n\n' + changed.join('\n') + '\n\nToplam şimdi ' + money(total()) + '. Kontrol edip ödemeyi yeniden alın.');
+    }
+
+    // ---------- Bağlantı koptuğunda bekleyen son satış ----------
+    function hidePending() { $('pos-pending')?.remove(); }
+    function showPending(needLogin = false) {
+        hidePending();
+        const names = { cash: 'Nakit', card: 'Kart', transfer: 'Havale' };
+        const p = state.pending;
+        const kinds = Object.keys(names).filter((k) => num(p.payment[k]) > 0).map((k) => names[k]).join(' + ') || 'Veresiye';
+        const el = document.createElement('div');
+        el.id = 'pos-pending';
+        el.className = 'pos-pending';
+        el.setAttribute('role', 'alertdialog');
+        el.setAttribute('aria-label', 'Bekleyen satış');
+        el.innerHTML = `<div class="pos-pending-box">
+            <strong>${needLogin ? 'Oturum süresi doldu' : 'İnternet bağlantısı koptu'}</strong>
+            <div class="amt">${money(p.total)}</div>
+            <div class="small text-secondary mb-2">${kinds}${state.customer ? ' · ' + esc(state.customer.name) : ''}</div>
+            <p>${needLogin ? 'Son satış bu cihazda saklandı. Sayfayı yenileyip giriş yapın, sonra Hızlı Satış sayfasını açın; satış kaydedilir.'
+                : cfg.safeRetry ? 'Son satış bu cihazda saklandı. Bağlantı gelince kendiliğinden kaydedilir; iki kez kaydedilmez.'
+                    : 'Son satış bu cihazda saklandı. Bağlantı gelince önce Satışlar sayfasında kayıtlı mı bakın, değilse yeniden gönderin.'}</p>
+            <button type="button" class="btn btn-dark w-100 mb-2" data-p="retry">${needLogin ? 'Sayfayı yenile' : 'Şimdi dene'}</button>
+            <button type="button" class="btn btn-light w-100" data-p="back">Sepete dön</button></div>`;
+        document.body.appendChild(el);
+        el.querySelector('[data-p=retry]').addEventListener('click', () => (needLogin ? location.reload() : sendPending()));
+        el.querySelector('[data-p=back]').addEventListener('click', () => { state.pending = null; save(); hidePending(); });
+        el.querySelector('[data-p=retry]').focus();
+    }
+    const sendPending = () => { if (state.pending && state.lines.length) submit(state.pending.payment); };
+    const autoSend = async () => {
+        if (state.pending && cfg.safeRetry && !busy && await window.Net.check()) sendPending();
+    };
+    window.addEventListener('net:online', autoSend);
+    setInterval(() => { if (!document.hidden && !$('pos-pending')?.querySelector('[data-p=retry]')?.textContent.includes('yenile')) autoSend(); }, 10000);
     function showDone(r) {
         $('pd-no').textContent = r.sale_no;
         $('pd-total').textContent = money(r.total);
@@ -523,4 +603,5 @@ document.addEventListener('DOMContentLoaded', () => {
 
     render();
     renderCustomer();
+    if (state.pending && state.lines.length) { showPending(); autoSend(); }
 });

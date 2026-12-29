@@ -120,6 +120,10 @@ function money(float|int|string|null $amount, string $currency = 'TL'): string
 
 function parse_decimal(mixed $value): float
 {
+    // Sayı olarak gelen değerde nokta ondalıktır (Excel hücresi, hesaplanan tutar)
+    if (is_int($value) || is_float($value)) {
+        return (float) $value;
+    }
     $value = str_replace([' ', "\u{00A0}"], '', trim((string) $value));
     if ($value === '') {
         return 0.0;
@@ -127,8 +131,8 @@ function parse_decimal(mixed $value): float
     if (str_contains($value, ',')) {
         // 1.234,56 → 1234.56
         $value = str_replace(',', '.', str_replace('.', '', $value));
-    } elseif (preg_match('/^-?\d{1,3}(\.\d{3})+$/', $value)) {
-        // Virgülsüz "1.500" veya "12.345.678" binlik ayraçtır
+    } elseif (preg_match('/^-?[1-9]\d{0,2}(\.\d{3})+$/', $value)) {
+        // Virgülsüz "1.500" veya "12.345.678" binlik ayraçtır; "0.085" ondalıktır
         $value = str_replace('.', '', $value);
     }
     return (float) $value;

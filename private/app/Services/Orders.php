@@ -85,12 +85,21 @@ final class Orders
         return ['id' => $id, 'merged' => false];
     }
 
+    /** En az stoğun altına inmiş, listede olmayan ve yolda siparişi bulunmayan ürünler */
+    private const LOW_STOCK = "p.is_active = 1 AND p.track_stock = 1 AND p.min_stock IS NOT NULL AND p.stock_qty <= p.min_stock
+        AND NOT EXISTS (SELECT 1 FROM shortages s WHERE s.product_id = p.id AND s.status = 'open')
+        AND NOT EXISTS (SELECT 1 FROM purchase_order_items i JOIN purchase_orders o ON o.id = i.order_id
+            WHERE i.product_id = p.id AND o.status IN ('draft','sent'))";
+
+    public static function lowStockCount(): int
+    {
+        return (int) DB::value('SELECT COUNT(*) FROM products p WHERE ' . self::LOW_STOCK);
+    }
+
     /** Stok takibi açık ve en az stoğun altına inmiş ürünleri listeye ekler */
     public static function addLowStock(): int
     {
-        $rows = DB::all("SELECT p.id, p.min_stock, p.max_stock, p.stock_qty FROM products p
-            WHERE p.is_active = 1 AND p.track_stock = 1 AND p.min_stock IS NOT NULL AND p.stock_qty <= p.min_stock
-              AND NOT EXISTS (SELECT 1 FROM shortages s WHERE s.product_id = p.id AND s.status = 'open')");
+        $rows = DB::all('SELECT p.id, p.min_stock, p.max_stock, p.stock_qty FROM products p WHERE ' . self::LOW_STOCK);
         foreach ($rows as $r) {
             // Hedef: en çok stok yazılıysa ona tamamla, değilse en az stoğun iki katına
             $target = $r['max_stock'] !== null && (float) $r['max_stock'] > 0 ? (float) $r['max_stock'] : (float) $r['min_stock'] * 2;

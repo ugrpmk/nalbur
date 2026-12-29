@@ -9,14 +9,18 @@ document.addEventListener('DOMContentLoaded', () => {
     let lineNo = 0;
 
     const num = (v) => {
+        // Sayı olarak gelen değerde nokta ondalıktır; yazılan metinde "1.500" binlik ayraçtır
+        if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
         let s = String(v ?? '').trim().replace(/\s/g, '');
         if (s === '') return 0;
         if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
-        else if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+        else if (/^-?[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
         const n = parseFloat(s);
         return Number.isFinite(n) ? n : 0;
     };
     const fmt = (n, d = 2) => Number(n).toLocaleString('tr-TR', { minimumFractionDigits: d, maximumFractionDigits: d });
+    // Birim fiyat: 12,50 ama 0,085 TL'lik vida 0,09'a yuvarlanmaz
+    const fmtPrice = (n) => Number(n).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
     const fmtQty = (n) => Number(n).toLocaleString('tr-TR', { maximumFractionDigits: 3 });
     const money = (n) => fmt(n) + ' TL';
     const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -147,9 +151,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const set = (f, v) => { tr.querySelector(`[data-f=${f}]`).value = v; };
         set('product_id', item.product_id || '');
         set('name', item.name || '');
-        set('quantity', fmtQty(item.quantity ?? 1));
+        set('quantity', fmtQty(num(item.quantity ?? 1)));
         set('unit', item.unit || '');
-        set('unit_price', item.unit_price !== undefined && item.unit_price !== '' ? fmt(num(item.unit_price)) : '');
+        set('unit_price', item.unit_price !== undefined && item.unit_price !== '' ? fmtPrice(num(item.unit_price)) : '');
         set('discount_rate', num(item.discount_rate) ? fmtQty(num(item.discount_rate)) : '');
         const vat = tr.querySelector('[data-f=vat_rate]');
         const vatVal = String(item.vat_rate ?? cfg.defaultVat);
@@ -206,6 +210,7 @@ document.addEventListener('DOMContentLoaded', () => {
         updateButton(tot);
     }
     const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+    const round4 = (n) => Math.round((n + Number.EPSILON) * 10000) / 10000;
     function updateButton(tot) {
         const amountMode = $('mode-amount').checked;
         const v = amountMode ? num($('amount').value) : tot;
@@ -220,7 +225,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const gross = cfg.priceSource === 'cost' ? (p.cost_tl ?? 0) : p.sale_price;
         return {
             product_id: p.id, name: p.name, quantity: 1, unit: p.unit,
-            unit_price: gross ? (incVat.checked ? gross : round2(gross / (1 + p.vat_rate / 100))) : '',
+            unit_price: gross ? (incVat.checked ? gross : round4(gross / (1 + p.vat_rate / 100))) : '',
             vat_rate: p.vat_rate,
         };
     };
